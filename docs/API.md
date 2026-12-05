@@ -1,6 +1,6 @@
 # LiteFW HTTP API Reference
 
-OpenAPI 3.1 · Version 2.2.25
+OpenAPI 3.1 · Version 2.2.26
 
 Base URL: /api. Authentication: HTTP Basic or X-API-Key.
 All POST mutations require X-LiteFWM: 1 and JSON, except the binary upgrade upload.

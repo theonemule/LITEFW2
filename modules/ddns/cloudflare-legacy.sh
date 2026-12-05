@@ -13,7 +13,7 @@ if [ "$action" = status ]; then
     jq -n --slurpfile profile "$CFG" \
       --argjson last "$(cat "$STATE" 2>/dev/null || echo '{}')" \
       '($profile[0]) as $p | {configured:true,zone:$p.zone,
-        email:$p.email,hostnames:$p.hostnames,enabled:($p.enabled // true),
+        email:$p.email,hostnames:$p.hostnames,enabled:(if $p.enabled==null then true else $p.enabled end),
         scheduleMinutes:($p.scheduleMinutes // 15),credentialConfigured:true,last:$last}'
   else
     printf '%s\n' '{"configured":false,"hostnames":[]}'
@@ -39,7 +39,7 @@ unset email key
 cf_get() { curl -4 -fsS --proto '=https' --tlsv1.2 --connect-timeout 6 --max-time 20 \
   --config "$tmp/curl-auth" "https://api.cloudflare.com/client/v4/$1"; }
 public=$(curl -4 -fsS --proto '=https' --tlsv1.2 --connect-timeout 6 --max-time 12 https://api.ipify.org)
-printf '%s' "$public" | awk -F. 'NF==4 {for(i=1;i<=4;i++) if($i!~/^[0-9]{1,3}$/ || $i+0>255) exit 1; exit 0} {exit 1}' ||
+printf '%s' "$public" | awk -F. 'NF==4 {for(i=1;i<=4;i++) if($i!~/^[0-9][0-9]?[0-9]?$/ || $i+0>255) exit 1; exit 0} {exit 1}' ||
   { echo 'Public IPv4 check returned an invalid address' >&2; exit 1; }
 cf_get "zones?name=$zone&per_page=2" > "$tmp/zone.json"
 jq -e '.success==true and (.result|length)==1' "$tmp/zone.json" >/dev/null ||

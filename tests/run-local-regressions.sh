@@ -7,7 +7,7 @@ mkdir -p qa-results/local
 pass=0; fail=0
 for f in \
   nft-backend-inner.sh nft-unified-inner.sh nft-module-inner.sh \
-  firewall-recovery-inner.sh nft-packet-inner.sh \
+  firewall-recovery-inner.sh nft-packet-inner.sh dhcp-multi-reservation-inner.sh \
   api-keys-inner.sh bind-zone-management-inner.sh \
   dns-provider-dnsmasq-inner.sh vpn-modules-inner.sh \
   wireguard-peer-integration.sh simulations-inner.sh; do

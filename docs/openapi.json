@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LiteFW Management API",
-    "version": "2.2.25",
+    "version": "2.2.26",
     "description": "LAN-only JSON API. HTTP Basic credentials or an X-API-Key token authenticate. For API keys use HTTPS or a trusted encrypted tunnel: plain HTTP exposes secrets. Keys are read or admin; key management and password/management changes always require Basic. All changes use POST with X-LiteFWM: 1."
   },
   "servers": [
@@ -186,11 +186,29 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "mac": {
+                    "type": "string"
+                  },
+                  "ip": {
+                    "type": "string"
+                  },
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "previousIp": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mac"
+                ]
               }
             }
           }
-        }
+        },
+        "description": "Create or edit one scoped reservation. A MAC may have a fixed address in multiple routed LAN subnets. Empty IP with a hostname is a hostname-only record. Supply previousIp when editing a specific row."
       }
     },
     "/dhcp/reservations/delete": {
@@ -219,11 +237,23 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "type": "object",
+                "properties": {
+                  "mac": {
+                    "type": "string"
+                  },
+                  "ip": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mac"
+                ]
               }
             }
           }
-        }
+        },
+        "description": "Delete one reservation for a MAC. Supply ip to select a specific row; an empty ip selects the hostname-only row. Omitting ip is accepted only for a MAC with one record."
       }
     },
     "/dhcp/server/set": {
@@ -908,7 +938,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — recordadd",
+        "summary": "Bind \u2014 recordadd",
         "operationId": "post_modules_bind_recordadd",
         "responses": {
           "200": {
@@ -941,7 +971,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — recordchange",
+        "summary": "Bind \u2014 recordchange",
         "operationId": "post_modules_bind_recordchange",
         "responses": {
           "200": {
@@ -974,7 +1004,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — recorddelete",
+        "summary": "Bind \u2014 recorddelete",
         "operationId": "post_modules_bind_recorddelete",
         "responses": {
           "200": {
@@ -1007,7 +1037,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — service",
+        "summary": "Bind \u2014 service",
         "operationId": "post_modules_bind_service",
         "responses": {
           "200": {
@@ -1053,7 +1083,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — settings",
+        "summary": "Bind \u2014 settings",
         "operationId": "post_modules_bind_settings",
         "responses": {
           "200": {
@@ -1086,7 +1116,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — zoneadd",
+        "summary": "Bind \u2014 zoneadd",
         "operationId": "post_modules_bind_zoneadd",
         "responses": {
           "200": {
@@ -1119,7 +1149,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — zonedelete",
+        "summary": "Bind \u2014 zonedelete",
         "operationId": "post_modules_bind_zonedelete",
         "responses": {
           "200": {
@@ -1152,7 +1182,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — zoneread",
+        "summary": "Bind \u2014 zoneread",
         "operationId": "post_modules_bind_zoneread",
         "responses": {
           "200": {
@@ -1185,7 +1215,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — zonerecords",
+        "summary": "Bind \u2014 zonerecords",
         "operationId": "post_modules_bind_zonerecords",
         "responses": {
           "200": {
@@ -1218,7 +1248,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Bind — zonewrite",
+        "summary": "Bind \u2014 zonewrite",
         "operationId": "post_modules_bind_zonewrite",
         "responses": {
           "200": {
@@ -1251,7 +1281,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Captive — configure",
+        "summary": "Captive \u2014 configure",
         "operationId": "post_modules_captive_configure",
         "responses": {
           "200": {
@@ -1284,7 +1314,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Captive — service",
+        "summary": "Captive \u2014 service",
         "operationId": "post_modules_captive_service",
         "responses": {
           "200": {
@@ -1330,7 +1360,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Cloudflared — configure",
+        "summary": "Cloudflared \u2014 configure",
         "operationId": "post_modules_cloudflared_configure",
         "responses": {
           "200": {
@@ -1363,7 +1393,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Cloudflared — service",
+        "summary": "Cloudflared \u2014 service",
         "operationId": "post_modules_cloudflared_service",
         "responses": {
           "200": {
@@ -1409,7 +1439,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — cfcheck",
+        "summary": "Ddns \u2014 cfcheck",
         "operationId": "post_modules_ddns_cfcheck",
         "responses": {
           "200": {
@@ -1442,7 +1472,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — cfconfigure",
+        "summary": "Ddns \u2014 cfconfigure",
         "operationId": "post_modules_ddns_cfconfigure",
         "responses": {
           "200": {
@@ -1475,7 +1505,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — cfupdate",
+        "summary": "Ddns \u2014 cfupdate",
         "operationId": "post_modules_ddns_cfupdate",
         "responses": {
           "200": {
@@ -1508,7 +1538,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — configure",
+        "summary": "Ddns \u2014 configure",
         "operationId": "post_modules_ddns_configure",
         "responses": {
           "200": {
@@ -1541,7 +1571,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — force",
+        "summary": "Ddns \u2014 force",
         "operationId": "post_modules_ddns_force",
         "responses": {
           "200": {
@@ -1574,7 +1604,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ddns — service",
+        "summary": "Ddns \u2014 service",
         "operationId": "post_modules_ddns_service",
         "responses": {
           "200": {
@@ -1620,7 +1650,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Frr — configure",
+        "summary": "Frr \u2014 configure",
         "operationId": "post_modules_frr_configure",
         "responses": {
           "200": {
@@ -1653,7 +1683,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Frr — service",
+        "summary": "Frr \u2014 service",
         "operationId": "post_modules_frr_service",
         "responses": {
           "200": {
@@ -1699,7 +1729,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Geoip — configure",
+        "summary": "Geoip \u2014 configure",
         "operationId": "post_modules_geoip_configure",
         "responses": {
           "200": {
@@ -1747,7 +1777,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Geoip — refresh",
+        "summary": "Geoip \u2014 refresh",
         "operationId": "post_modules_geoip_refresh",
         "responses": {
           "200": {
@@ -1780,7 +1810,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Geoip — service",
+        "summary": "Geoip \u2014 service",
         "operationId": "post_modules_geoip_service",
         "responses": {
           "200": {
@@ -1826,7 +1856,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ipsec — service",
+        "summary": "Ipsec \u2014 service",
         "operationId": "post_modules_ipsec_service",
         "responses": {
           "200": {
@@ -1872,7 +1902,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ipsec — tunneldelete",
+        "summary": "Ipsec \u2014 tunneldelete",
         "operationId": "post_modules_ipsec_tunneldelete",
         "responses": {
           "200": {
@@ -1905,7 +1935,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ipsec — tunnelset",
+        "summary": "Ipsec \u2014 tunnelset",
         "operationId": "post_modules_ipsec_tunnelset",
         "responses": {
           "200": {
@@ -1938,7 +1968,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ipsec — tunnelstart",
+        "summary": "Ipsec \u2014 tunnelstart",
         "operationId": "post_modules_ipsec_tunnelstart",
         "responses": {
           "200": {
@@ -1971,7 +2001,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Ipsec — tunnelstop",
+        "summary": "Ipsec \u2014 tunnelstop",
         "operationId": "post_modules_ipsec_tunnelstop",
         "responses": {
           "200": {
@@ -2004,7 +2034,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Mdns — configure",
+        "summary": "Mdns \u2014 configure",
         "operationId": "post_modules_mdns_configure",
         "responses": {
           "200": {
@@ -2037,7 +2067,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Mdns — service",
+        "summary": "Mdns \u2014 service",
         "operationId": "post_modules_mdns_service",
         "responses": {
           "200": {
@@ -2083,7 +2113,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Multiwan — configure",
+        "summary": "Multiwan \u2014 configure",
         "operationId": "post_modules_multiwan_configure",
         "responses": {
           "200": {
@@ -2116,7 +2146,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Multiwan — service",
+        "summary": "Multiwan \u2014 service",
         "operationId": "post_modules_multiwan_service",
         "responses": {
           "200": {
@@ -2162,7 +2192,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — clientadd",
+        "summary": "Openvpn \u2014 clientadd",
         "operationId": "post_modules_openvpn_clientadd",
         "responses": {
           "200": {
@@ -2195,7 +2225,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — clientrevoke",
+        "summary": "Openvpn \u2014 clientrevoke",
         "operationId": "post_modules_openvpn_clientrevoke",
         "responses": {
           "200": {
@@ -2228,7 +2258,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — instanceadd",
+        "summary": "Openvpn \u2014 instanceadd",
         "operationId": "post_modules_openvpn_instanceadd",
         "responses": {
           "200": {
@@ -2261,7 +2291,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — instancedelete",
+        "summary": "Openvpn \u2014 instancedelete",
         "operationId": "post_modules_openvpn_instancedelete",
         "responses": {
           "200": {
@@ -2294,7 +2324,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — instanceservice",
+        "summary": "Openvpn \u2014 instanceservice",
         "operationId": "post_modules_openvpn_instanceservice",
         "responses": {
           "200": {
@@ -2327,7 +2357,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — profile",
+        "summary": "Openvpn \u2014 profile",
         "operationId": "post_modules_openvpn_profile",
         "responses": {
           "200": {
@@ -2360,7 +2390,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — server",
+        "summary": "Openvpn \u2014 server",
         "operationId": "post_modules_openvpn_server",
         "responses": {
           "200": {
@@ -2393,7 +2423,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — service",
+        "summary": "Openvpn \u2014 service",
         "operationId": "post_modules_openvpn_service",
         "responses": {
           "200": {
@@ -2439,7 +2469,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — sitepeeradd",
+        "summary": "Openvpn \u2014 sitepeeradd",
         "operationId": "post_modules_openvpn_sitepeeradd",
         "responses": {
           "200": {
@@ -2472,7 +2502,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Openvpn — sitepeerdelete",
+        "summary": "Openvpn \u2014 sitepeerdelete",
         "operationId": "post_modules_openvpn_sitepeerdelete",
         "responses": {
           "200": {
@@ -2665,7 +2695,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — clientprofile",
+        "summary": "Wireguard \u2014 clientprofile",
         "operationId": "post_modules_wireguard_clientprofile",
         "responses": {
           "200": {
@@ -2698,7 +2728,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — configure",
+        "summary": "Wireguard \u2014 configure",
         "operationId": "post_modules_wireguard_configure",
         "responses": {
           "200": {
@@ -2731,7 +2761,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — peerenable",
+        "summary": "Wireguard \u2014 peerenable",
         "operationId": "post_modules_wireguard_peerenable",
         "responses": {
           "200": {
@@ -2764,7 +2794,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — peerremove",
+        "summary": "Wireguard \u2014 peerremove",
         "operationId": "post_modules_wireguard_peerremove",
         "responses": {
           "200": {
@@ -2797,7 +2827,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — peerset",
+        "summary": "Wireguard \u2014 peerset",
         "operationId": "post_modules_wireguard_peerset",
         "responses": {
           "200": {
@@ -2830,7 +2860,7 @@
         "tags": [
           "Modules"
         ],
-        "summary": "Wireguard — service",
+        "summary": "Wireguard \u2014 service",
         "operationId": "post_modules_wireguard_service",
         "responses": {
           "200": {

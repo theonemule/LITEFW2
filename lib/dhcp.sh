@@ -4,7 +4,7 @@
 #   /etc/dnsmasq.d/10-dns.conf          local domain, upstream servers, host records
 #   /etc/dnsmasq.d/20-listen.conf       interfaces dnsmasq serves (= LAN segments)
 #   /etc/dnsmasq.d/30-dhcp-IFACE.conf   DHCP server for one segment
-#   /etc/dnsmasq.hosts.d/MAC            one static reservation (dhcp-hostsdir)
+#   /etc/dnsmasq.hosts.d/MAC            one file per MAC, multiple scoped rows (dhcp-hostsdir)
 # Leases are read from dnsmasq's lease database.
 
 dhcpd_file() { printf '%s/30-dhcp-%s.conf' "$LFW_DNSMASQ_DIR" "$1"; }
@@ -196,62 +196,171 @@ leases_json() {
          printf "{\"expires\":%s,\"mac\":\"%s\",\"ip\":\"%s\",\"hostname\":\"%s\"}\n", ($1+0), tolower($2), $3, h }' "$LFW_LEASES" | jq -s .
 }
 
+# Shared native row classifier. Non-managed directives, comments and blank
+# lines are never selected or counted as editable reservations.
+res_awk() {
+  awk -F, -v mode="$1" -v selector="${2:-}" '
+    function mac(s, a,i) {
+      if(split(s,a,":")!=6) return 0
+      for(i=1;i<=6;i++) if(a[i]!~/^[[:xdigit:]][[:xdigit:]]$/) return 0
+      return 1
+    }
+    function ip(s,a,i) {
+      if(split(s,a,".")!=4) return 0
+      for(i=1;i<=4;i++) if(a[i]!~/^[0-9]+$/ || a[i]+0>255) return 0
+      return 1
+    }
+    function host(s) {
+      return length(s)<=63 && s~/^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/ &&
+        tolower(s)!="ignore" && tolower(s)!="infinite" &&
+        tolower(s)!~/^[0-9]+[smhdw]?$/
+    }
+    {
+      row=mac($1) && ((NF==2 && (ip($2)||host($2))) || (NF==3 && ip($2) && ($3==""||host($3))))
+      addr=(row && ip($2)?$2:"")
+      if(mode=="filter") { if(!row || addr!=selector) print; next }
+      if(!row) next
+      if(mode=="ips") print addr
+      else if(mode=="json") printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"hostname\":\"%s\"}\n",tolower($1),addr,(addr!=""?$3:$2)
+    }
+  '
+}
 reservations_json() {
   local _f
   for _f in "$LFW_HOSTS_DIR"/*; do
     [ -f "$_f" ] || continue
-    awk -F, 'NF>=2 && $1 !~ /^#/ { printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"hostname\":\"%s\"}\n", tolower($1), $2, $3 }' "$_f"
+    res_awk json <"$_f" || return 1
   done | jq -s .
 }
-
 res_file() { printf '%s/%s' "$LFW_HOSTS_DIR" "$(printf '%s' "$1" | tr ':' '-')"; }
+res_row_ip() { res_awk ips; }
+res_filter() { res_awk filter "$1"; }
 
-# reservation.add {mac, ip, hostname}: also used to promote a lease.
-op_reservation_add() {
-  _mac=$(lower "$(jget mac)"); _ip=$(jget ip); _h=$(jget hostname)
-  is_mac "$_mac" || die "invalid MAC address"
-  is_ipv4 "$_ip" || die "invalid IP address"
-  [ -z "$_h" ] || is_hostname "$_h" || die "invalid hostname (letters, digits, -)"
-  # Reservations are configuration data, not permission to start DHCP.
-  # A newly created reservation must fit a configured internal LAN subnet;
-  # an existing imported reservation may be edited while its NIC is unassigned
-  # as long as its IP does not change.  No DHCP scope is ever created here.
-  _prior=$(reservations_json | jq -r --arg m "$_mac" '.[] | select(.mac==$m) | .ip' | head -n 1)
-  _seg=""
-  for _i in $(lan_ifaces); do
-    iface_cidr_for "$_i" "$_ip" >/dev/null && _seg=$_i
-  done
-  if [ -z "$_seg" ]; then
-    [ -n "$_prior" ] && [ "$_prior" = "$_ip" ] ||
-      die "$_ip is outside all configured LAN subnets; assign the interface first"
+# Stage beside (never inside) dnsmasq's live hosts directory, on the same
+# filesystem. Every I/O operation is checked: lfwctl does not use set -e.
+# Rename is atomic; if validation rejects the candidate, restore the original.
+res_commit() { # LIVE STAGING_DIR (contains new and optionally old)
+  local _live="$1" _stage="$2"
+  chmod 0644 "$_stage/new" || die "cannot set reservation mode"
+  mv -f "$_stage/new" "$_live" || die "cannot replace reservation"
+  if ! dnsmasq_check; then
+    if [ -f "$_stage/old" ]; then
+      mv -f "$_stage/old" "$_live" || die "reservation rollback failed; backup retained at $_stage/old"
+    else
+      rm -f "$_live" || die "reservation rollback failed"
+    fi
+    rm -rf "$_stage"
+    die "dnsmasq rejected reservation"
   fi
-  if [ -n "$_seg" ]; then
-    for _c in $(iface_ips "$_seg"); do
-      [ "${_c%/*}" != "$_ip" ] || die "$_ip is the firewall's own address"
-    done
-  fi
-  _other=$(reservations_json | jq -r --arg ip "$_ip" --arg m "$_mac" '.[] | select(.ip==$ip and .mac!=$m) | .mac' | head -n 1)
-  [ -z "$_other" ] || die "$_ip is already reserved for $_other"
-  _now=$(date +%s)
-  _lessee=$(leases_json | jq -r --arg ip "$_ip" --arg m "$_mac" --argjson now "$_now" '.[] | select(.ip==$ip and .mac!=$m and (.expires==0 or .expires>$now)) | .mac' | head -n 1)
-  [ -z "$_lessee" ] || die "$_ip is currently leased to $_lessee"
-  if [ -n "$_h" ]; then
-    _hd=$(reservations_json | jq -r --arg h "$_h" --arg m "$_mac" '.[] | select((.hostname|ascii_downcase)==($h|ascii_downcase) and .mac!=$m) | .mac' | head -n 1)
-    [ -z "$_hd" ] || die "hostname $_h is already used by $_hd"
-  fi
-  mkdir -p "$LFW_HOSTS_DIR"
-  _t=$(mktemp)
-  if [ -n "$_h" ]; then echo "$_mac,$_ip,$_h" >"$_t"; else echo "$_mac,$_ip" >"$_t"; fi
-  install -m 0644 "$_t" "$(res_file "$_mac")"; rm -f "$_t"
+  # Empty files can be removed, but retain comments and other native rows.
+  if [ ! -s "$_live" ]; then rm -f "$_live" || die "cannot remove empty reservation file"; fi
+  rm -rf "$_stage"
   dnsmasq_reload
-  log_op "reservation.add $_mac $_ip $_h"
 }
-
+res_stage() {
+  local _stage
+  _stage=$(mktemp -d "${LFW_HOSTS_DIR%/}.stage.XXXXXX") || return 1
+  if [ -f "$1" ]; then
+    cp -p "$1" "$_stage/old" || { rm -rf "$_stage"; return 1; }
+  fi
+  printf '%s\n' "$_stage"
+}
+# reservation.add {mac, ip, hostname, previousIp?}
+op_reservation_add() {
+  local _mac _ip _h _prev _explicit _seg _scope _i _c _p _prior _other _now _lessee _f _stage _rows _match
+  _mac=$(lower "$(jget mac)"); _ip=$(jget ip); _h=$(jget hostname)
+  _prev=$(jget previousIp); _explicit=$(jq -r 'has("previousIp")' "$BODY")
+  is_mac "$_mac" || die "invalid MAC address"
+  [ -z "$_ip" ] || is_ipv4 "$_ip" || die "invalid IP address"
+  [ -z "$_h" ] || is_hostname "$_h" || die "invalid hostname"
+  if [ -n "$_h" ]; then
+    case "$(lower "$_h")" in ignore|infinite) die "reserved dnsmasq hostname";; esac
+    if printf '%s' "$_h" | grep -Eiq '^[0-9]+[smhdw]?$'; then die "hostname resembles a lease duration"; fi
+  fi
+  [ -n "$_ip$_h" ] || die "IP or hostname required"
+  [ -z "$_prev" ] || is_ipv4 "$_prev" || die "invalid previous IP"
+  _f=$(res_file "$_mac")
+  _seg=""; _scope=""
+  if [ -n "$_ip" ]; then
+    for _i in $(lan_ifaces); do
+      for _c in $(iface_ips "$_i"); do
+        is_cidr "$_c" || continue
+        [ "${_c%/*}" != "$_ip" ] || die "$_ip is the firewall's own address"
+        if in_cidr "$_ip" "$_c"; then
+          if [ -z "$_scope" ] || [ "${_c#*/}" -gt "${_scope#*/}" ]; then _seg=$_i; _scope=$_c; fi
+        fi
+      done
+    done
+    if [ -z "$_scope" ]; then
+      [ -f "$_f" ] && res_row_ip <"$_f" | grep -Fxq "$_ip" || die "$_ip is outside all configured LAN subnets"
+    fi
+    _other=$(reservations_json | jq -r --arg ip "$_ip" --arg m "$_mac" '.[] | select(.ip==$ip and .mac!=$m) | .mac' | head -n 1)
+    [ -z "$_other" ] || die "$_ip is already reserved"
+    _now=$(date +%s)
+    _lessee=$(leases_json | jq -r --arg ip "$_ip" --arg m "$_mac" --argjson now "$_now" '.[] | select(.ip==$ip and .mac!=$m and (.expires==0 or .expires>$now)) | .mac' | head -n 1)
+    [ -z "$_lessee" ] || die "$_ip is currently leased to another MAC"
+  fi
+  if [ -f "$_f" ]; then
+    _rows=$(res_row_ip <"$_f") || die "cannot read reservations"
+    if [ "$_explicit" = true ]; then
+      [ "$(res_row_ip <"$_f" | grep -Fxc "$_prev" || true)" -eq 1 ] || die "previous reservation missing or ambiguous"
+    else
+      _prev="$_ip"
+      if [ -n "$_scope" ]; then
+        for _p in $_rows; do
+          if [ "$_p" = "$_ip" ]; then _prev=$_p; break; fi
+          if in_cidr "$_p" "$_scope"; then _prev=$_p; fi
+        done
+      fi
+    fi
+    if [ -z "$_ip" ] && [ -n "$_prev" ] && res_row_ip <"$_f" | grep -Fxq ''; then
+      die "MAC already has a hostname-only reservation"
+    fi
+    for _p in $_rows; do
+      [ "$_p" = "$_prev" ] && continue
+      [ "$_p" != "$_ip" ] || die "duplicate reservation"
+      if [ -n "$_scope" ] && in_cidr "$_p" "$_scope"; then die "MAC already has a reservation in this subnet"; fi
+    done
+  elif [ "$_explicit" = true ]; then die "previous reservation not found"; fi
+  if [ -n "$_h" ]; then
+    _prior=$(reservations_json | jq -r --arg m "$_mac" --arg p "$_prev" '.[]|select(.mac==$m and .ip==$p)|.hostname' | head -n 1)
+    if [ "$(lower "$_prior")" != "$(lower "$_h")" ]; then
+      _other=$(reservations_json | jq -r --arg m "$_mac" --arg h "$_h" '.[]|select(.mac!=$m and (.hostname|ascii_downcase)==($h|ascii_downcase))|.mac' | head -n 1)
+      [ -z "$_other" ] || die "hostname already used by another MAC"
+    fi
+  fi
+  mkdir -p "$LFW_HOSTS_DIR" || die "cannot create reservation directory"
+  _stage=$(res_stage "$_f") || die "cannot stage reservation"
+  if [ -f "$_stage/old" ]; then
+    res_filter "$_prev" <"$_stage/old" >"$_stage/new" || { rm -rf "$_stage"; die "cannot rewrite reservation"; }
+  else
+    : >"$_stage/new" || { rm -rf "$_stage"; die "cannot stage reservation"; }
+  fi
+  if [ -z "$_ip" ]; then
+    printf '%s,%s\n' "$_mac" "$_h" >>"$_stage/new" || { rm -rf "$_stage"; die "cannot append reservation"; }
+  elif [ -z "$_h" ]; then
+    printf '%s,%s\n' "$_mac" "$_ip" >>"$_stage/new" || { rm -rf "$_stage"; die "cannot append reservation"; }
+  else
+    printf '%s,%s,%s\n' "$_mac" "$_ip" "$_h" >>"$_stage/new" || { rm -rf "$_stage"; die "cannot append reservation"; }
+  fi
+  res_commit "$_f" "$_stage"
+  log_op "reservation.add $_mac $_ip"
+}
 op_reservation_delete() {
+  local _mac _ip _f _stage _count
   _mac=$(lower "$(jget mac)"); is_mac "$_mac" || die "invalid MAC address"
-  [ -f "$(res_file "$_mac")" ] || die "no reservation for $_mac"
-  rm -f "$(res_file "$_mac")"
-  dnsmasq_reload
+  _f=$(res_file "$_mac"); [ -f "$_f" ] || die "no reservation for $_mac"
+  if [ "$(jq -r 'has("ip")' "$BODY")" != true ]; then
+    _count=$(res_row_ip <"$_f" | wc -l)
+    [ "$_count" -eq 1 ] || die "IP required for MAC with multiple or no reservations"
+    _ip=$(res_row_ip <"$_f") || die "cannot read reservations"
+  else
+    _ip=$(jget ip); [ -z "$_ip" ] || is_ipv4 "$_ip" || die "invalid IP"
+    [ "$(res_row_ip <"$_f" | grep -Fxc "$_ip" || true)" -eq 1 ] || die "reservation missing or ambiguous"
+  fi
+  _stage=$(res_stage "$_f") || die "cannot stage reservation"
+  res_filter "$_ip" <"$_stage/old" >"$_stage/new" || { rm -rf "$_stage"; die "cannot rewrite reservation"; }
+  res_commit "$_f" "$_stage"
   log_op "reservation.delete $_mac"
 }
 

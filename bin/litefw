@@ -79,7 +79,7 @@ api_request(){
   case "$status" in 2??) :;; *) die "HTTP $status: request rejected";; esac
 }
 # GENERATED_HELP_START
-print_version(){ printf 'LiteFW standalone CLI %s\n' '2.2.25' ; }
+print_version(){ printf 'LiteFW standalone CLI %s\n' '2.2.26' ; }
 print_help(){ cat <<'LITEFW_EMBEDDED_MANUAL'
 LiteFW CLI Manual
 

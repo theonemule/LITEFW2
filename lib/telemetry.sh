@@ -35,17 +35,26 @@ telemetry_metrics(){
   telemetry_samples
 }
 telemetry_otlp(){
-  local _stamp _up _load
+  local _stamp _up _load _links
   _stamp="$(date +%s)000000000"
   _up=$(cut -d' ' -f1 /proc/uptime)
   _load=$(awk '{print $1}' /proc/loadavg)
-  jq -n --arg stamp "$_stamp" --argjson uptime "$_up" --argjson load "$_load" '{
+  _links=$(ip -s -j link show 2>/dev/null | jq -ce '[.[]|select(.ifname|test("^[A-Za-z0-9_.:-]{1,32}$"))|{name:.ifname,rx:(.stats64.rx.bytes // .stats.rx.bytes // 0),tx:(.stats64.tx.bytes // .stats.tx.bytes // 0)}]') || _links="[]"
+  [ -n "$_links" ] || _links="[]"
+  jq -n --arg stamp "$_stamp" --argjson uptime "$_up" --argjson load "$_load" --argjson links "$_links" '{
     resourceMetrics:[{resource:{attributes:[{key:"service.name",value:{stringValue:"litefw"}}]},
       scopeMetrics:[{scope:{name:"litefw.telemetry"},
         metrics:[
           {name:"litefw.uptime",unit:"s",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$uptime}]}},
-          {name:"litefw.load1",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$load}]}}
+          {name:"litefw.load1",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$load}]}},
+          {name:"litefw.interface.receive_bytes",unit:"By",sum:{aggregationTemporality:2,isMonotonic:true,
+            dataPoints:[$links[]|{attributes:[{key:"interface",value:{stringValue:.name}}],timeUnixNano:$stamp,asInt:(.rx|tostring)}]}},
+          {name:"litefw.interface.transmit_bytes",unit:"By",sum:{aggregationTemporality:2,isMonotonic:true,
+            dataPoints:[$links[]|{attributes:[{key:"interface",value:{stringValue:.name}}],timeUnixNano:$stamp,asInt:(.tx|tostring)}]}}
         ]}]}]}'
+}
+telemetry_token_valid(){
+  jq -e '(if .token==null then "" else .token end) | type=="string" and length<=1024 and (test("[^A-Za-z0-9._~+/=:-]")|not)' "$1" >/dev/null
 }
 op_telemetry_set(){
   local _endpoint _enabled _prom _minutes _token _tmp
@@ -56,18 +65,19 @@ op_telemetry_set(){
   _minutes=$(jget intervalMinutes); [ -n "$_minutes" ] || _minutes=5
   case "$_minutes" in 5|15|30|60) :;; *) die 'Telemetry interval must be 5, 15, 30, or 60 minutes';; esac
   if [ "$_enabled" = true ]; then
+    jq -e '.endpoint | type=="string" and (test("[^A-Za-z0-9._:/-]")|not)' "$BODY" >/dev/null || die 'Invalid OTLP endpoint characters'
     printf '%s' "$_endpoint" | grep -Eq '^https://[a-zA-Z0-9][a-zA-Z0-9._:-]+(/[a-zA-Z0-9._/-]*)?$' ||
       die 'OTLP endpoint must be an HTTPS URL with no query/userinfo'
     case "$_endpoint" in */v1/metrics) :;; *) die 'OTLP HTTP endpoint must end in /v1/metrics';; esac
     command -v curl >/dev/null 2>&1 || die 'curl required for OTLP; install Alpine curl package'
   fi
-  mkdir -p /etc/litefwm
+  telemetry_token_valid "$BODY" || die 'Token contains unsupported characters'
   _token=$(jget token)
-  if [ -z "$_token" ] && [ -r "$LFW_TELEM_CONF" ]; then _token=$(jq -r '.token//""' "$LFW_TELEM_CONF"); fi
-  # Credentials may not contain CR/LF, quotes or shell metacharacters; the
-  # credential stays in a root-only curl config, never in process arguments.
-  [ -z "$_token" ] || printf '%s' "$_token" | grep -Eq '^[A-Za-z0-9._~+/=:-]{1,1024}$' ||
-    die 'Token contains unsupported characters'
+  if [ -z "$_token" ] && [ -r "$LFW_TELEM_CONF" ]; then
+    telemetry_token_valid "$LFW_TELEM_CONF" || die 'Stored token contains unsupported characters'
+    _token=$(jq -r '.token//""' "$LFW_TELEM_CONF")
+  fi
+  mkdir -p /etc/litefwm
   _tmp=$(mktemp)
   jq -n --argjson prometheus "$_prom" --argjson otlpEnabled "$_enabled"     --arg endpoint "$_endpoint" --argjson intervalMinutes "$_minutes" --arg token "$_token"     '{prometheus:$prometheus,otlpEnabled:$otlpEnabled,endpoint:$endpoint,intervalMinutes:$intervalMinutes,token:$token}' >"$_tmp"
   install -m 0600 "$_tmp" "$LFW_TELEM_CONF"; rm -f "$_tmp"
