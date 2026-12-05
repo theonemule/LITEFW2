@@ -37,11 +37,18 @@ lfw_state() {
   jq -n --argjson ifs "$_ifs" --argjson dhcpd "$_dh" --argjson fw "$(fw_state)" \
         --argjson leases "$(leases_json)" --argjson res "$(reservations_json)" \
         --argjson dns "$(dns_read)" --argjson sys "$(system_json)" --argjson modules "$(modules_json)" '
-    ($res | map({(.mac): .}) | add // {}) as $rm |
+    def ipnum: split(".") | map(tonumber) | reduce .[] as $v (0; . * 256 + $v);
+    def seg($ip): if ($ip // "")=="" then null else
+      [ $ifs[] | select(.role=="lan") | . as $i | .addresses[] | select(test("^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+/[0-9]+$")) |
+        split("/") as $c | (pow(2;32-($c[1]|tonumber))) as $n |
+        select((($ip|ipnum)/$n|floor)==(($c[0]|ipnum)/$n|floor)) | $i.name ] | first // null end;
+    def reservation($l): [ $res[] | select(.mac==$l.mac and .ip!="" and
+      (.ip==$l.ip or (seg(.ip)!=null and seg(.ip)==seg($l.ip)))) ] | first // null;
+
     { system: $sys,
       interfaces: [ $ifs[] | . + { dhcpServer: ($dhcpd[.name] // {enabled:false}) } ],
       firewall: $fw,
-      dhcp: { leases: [ $leases[] | . + { reserved: ($rm[.mac] != null), reservedIp: ($rm[.mac].ip // null) } ],
+      dhcp: { leases: [ $leases[] | reservation(.) as $r | . + { reserved: ($r != null), reservedIp: ($r.ip // null) } ],
               reservations: $res },
       dns: $dns,
       modules: $modules }'
@@ -92,9 +99,16 @@ lfw_dhcp() {
   _res=$(reservations_json)
   _dns=$(dns_read)
   jq -n --argjson ifs "$_ifs" --argjson dhcpd "$_dh" --argjson leases "$_leases"         --argjson res "$_res" --argjson dns "$_dns" '
-    ($res | map({(.mac): .}) | add // {}) as $rm |
+    def ipnum: split(".") | map(tonumber) | reduce .[] as $v (0; . * 256 + $v);
+    def seg($ip): if ($ip // "")=="" then null else
+      [ $ifs[] | select(.role=="lan") | . as $i | .addresses[] | select(test("^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+/[0-9]+$")) |
+        split("/") as $c | (pow(2;32-($c[1]|tonumber))) as $n |
+        select((($ip|ipnum)/$n|floor)==(($c[0]|ipnum)/$n|floor)) | $i.name ] | first // null end;
+    def reservation($l): [ $res[] | select(.mac==$l.mac and .ip!="" and
+      (.ip==$l.ip or (seg(.ip)!=null and seg(.ip)==seg($l.ip)))) ] | first // null;
+
     { interfaces:[ $ifs[] | . + {dhcpServer:($dhcpd[.name] // {enabled:false})} ],
-      dhcp:{leases:[ $leases[] | . + {reserved:($rm[.mac] != null),reservedIp:($rm[.mac].ip // null)} ],
+      dhcp:{leases:[ $leases[] | reservation(.) as $r | . + {reserved:($r != null),reservedIp:($r.ip // null)} ],
             reservations:$res},
       dns:{domain:($dns.domain // "")} }'
 }

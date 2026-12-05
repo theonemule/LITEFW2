@@ -478,15 +478,15 @@ function editDhcpd(i) {
 function reserve(mac, ip, hostname, isEdit) {
   form(isEdit ? 'Edit reservation' : 'Make this address static', [
     { k: 'mac', label: 'MAC address', type: isEdit === 'new' ? 'text' : 'info', value: mac },
-    { k: 'ip', label: 'Reserved IP address', value: ip, help: 'Maps this MAC to a fixed IP. Reservations are retained even while DHCP is OFF. For a new address, first configure the corresponding LAN interface/subnet.' },
+    { k: 'ip', label: 'Reserved IP address', value: ip, help: 'Leave blank for a hostname-only record. A fixed address must be inside a configured LAN subnet. Reservations remain when DHCP is off.' },
     { k: 'hostname', label: 'Hostname', value: hostname, help: 'Optional. Resolves as hostname.' + (S.dns.domain || 'lan') + ' on the firewall DNS.' }
-  ], v => apply('reservation.add', { mac: v.mac || mac, ip: v.ip, hostname: v.hostname }, 'Reservation applied'),
+  ], v => apply('reservation.add', { mac: v.mac || mac, ip: v.ip, hostname: v.hostname, ...(isEdit === true ? {previousIp: ip} : {}) }, 'Reservation applied'),
   { note: isEdit ? null : 'The device keeps its current address. If you choose a different IP it moves when it next renews its lease (or reconnects).' });
 }
 views.dhcp = () => {
   const now = Date.now() / 1000;
   const segments = l3();
-  const leaseByMac = Object.fromEntries(S.dhcp.leases.map(l => [l.mac, l]));
+  const leaseFor = r => S.dhcp.leases.find(l => l.mac === r.mac && (l.ip === r.ip || (r.ip && segOf(l.ip) && segOf(l.ip).name === (segOf(r.ip) || {}).name)));
   return [
     card('DHCP by interface', null, [
       h('div', { class: 'card-body py-2 small text-secondary' },
@@ -509,14 +509,14 @@ views.dhcp = () => {
         h('td', { class: 'mono' }, l.ip), h('td', { class: 'mono small' }, l.mac), h('td', {}, dash(l.hostname)),
         h('td', {}, seg ? disp(seg.name) : '—'), h('td', {}, rel(l.expires)),
         h('td', {}, l.reserved ? badge('static → ' + l.reservedIp, 'text-bg-success') : badge('dynamic', 'text-bg-light border')),
-        h('td', { class: 'text-end' }, l.reserved ? btn('Edit', () => reserve(l.mac, l.reservedIp, (S.dhcp.reservations.find(r => r.mac === l.mac) || {}).hostname, true))
+        h('td', { class: 'text-end' }, l.reserved ? btn('Edit', () => reserve(l.mac, l.reservedIp, (S.dhcp.reservations.find(r => r.mac === l.mac && r.ip === l.reservedIp) || {}).hostname, true))
           : btn('Make static', () => reserve(l.mac, l.ip, l.hostname), 'btn-outline-primary'))); }), 'No leases yet.')),
     card('Static reservations', [btn('Add reservation', () => reserve('', '', '', 'new'), 'btn-primary')],
-      table(['MAC', 'IP', 'Hostname', 'Current lease', ''], S.dhcp.reservations.map(r => { const l = leaseByMac[r.mac]; return h('tr', {},
+      table(['MAC', 'IP', 'Hostname', 'Current lease', ''], S.dhcp.reservations.map(r => { const l = leaseFor(r); return h('tr', {},
         h('td', { class: 'mono small' }, r.mac), h('td', { class: 'mono' }, r.ip), h('td', {}, dash(r.hostname)),
         h('td', { class: 'small' }, l ? (l.ip === r.ip ? 'on reserved address' : `still on ${l.ip} until renewal`) : '—'),
         h('td', { class: 'text-end text-nowrap' }, btn('Edit', () => reserve(r.mac, r.ip, r.hostname, true)), ' ',
-          btn('Delete', () => confirmDo('Delete reservation', `Delete the reservation of ${r.ip} for ${r.mac}?`, () => apply('reservation.delete', { mac: r.mac }, 'Reservation deleted'), 'Delete'), 'btn-outline-danger'))); })))
+          btn('Delete', () => confirmDo('Delete reservation', `Delete the reservation of ${r.ip} for ${r.mac}?`, () => apply('reservation.delete', { mac: r.mac, ip: r.ip }, 'Reservation deleted'), 'Delete'), 'btn-outline-danger'))); })))
   ];
 };
 
@@ -1348,7 +1348,7 @@ const isWan = n => { const w = wan(); return !!w && !!n && n === w.name; };
 const segLabel = n => { const i = I(n); return i && i.label ? i.label : n; };
 function devices() {
   const m = new Map();
-  for (const r of S.dhcp.reservations) m.set(r.ip, { ip: r.ip, mac: r.mac, name: r.hostname, reserved: true });
+  for (const r of S.dhcp.reservations) if (r.ip) m.set(r.ip, { ip: r.ip, mac: r.mac, name: r.hostname, reserved: true });
   for (const l of S.dhcp.leases) if (!m.has(l.ip) && !l.reserved) m.set(l.ip, { ip: l.ip, mac: l.mac, name: l.hostname, reserved: false });
   return [...m.values()].sort((a, b) => ip2int(a.ip) - ip2int(b.ip));
 }

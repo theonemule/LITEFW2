@@ -35,16 +35,21 @@ telemetry_metrics(){
   telemetry_samples
 }
 telemetry_otlp(){
-  local _stamp _up _load
+  local _stamp _up _load _links
   _stamp="$(date +%s)000000000"
   _up=$(cut -d' ' -f1 /proc/uptime)
   _load=$(awk '{print $1}' /proc/loadavg)
-  jq -n --arg stamp "$_stamp" --argjson uptime "$_up" --argjson load "$_load" '{
+  _links=$(ip -s -j link show 2>/dev/null | jq -c '[.[]|select(.ifname|test("^[A-Za-z0-9_.:-]{1,32}$"))|{name:.ifname,rx:(.stats64.rx.bytes // .stats.rx.bytes // 0),tx:(.stats64.tx.bytes // .stats.tx.bytes // 0)}]') || _links="[]"
+  jq -n --arg stamp "$_stamp" --argjson uptime "$_up" --argjson load "$_load" --argjson links "$_links" '{
     resourceMetrics:[{resource:{attributes:[{key:"service.name",value:{stringValue:"litefw"}}]},
       scopeMetrics:[{scope:{name:"litefw.telemetry"},
         metrics:[
           {name:"litefw.uptime",unit:"s",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$uptime}]}},
-          {name:"litefw.load1",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$load}]}}
+          {name:"litefw.load1",gauge:{dataPoints:[{timeUnixNano:$stamp,asDouble:$load}]}},
+          {name:"litefw.interface.receive_bytes",unit:"By",sum:{aggregationTemporality:2,isMonotonic:true,
+            dataPoints:[$links[]|{attributes:[{key:"interface",value:{stringValue:.name}}],timeUnixNano:$stamp,asInt:(.rx|tostring)}]}},
+          {name:"litefw.interface.transmit_bytes",unit:"By",sum:{aggregationTemporality:2,isMonotonic:true,
+            dataPoints:[$links[]|{attributes:[{key:"interface",value:{stringValue:.name}}],timeUnixNano:$stamp,asInt:(.tx|tostring)}]}}
         ]}]}]}'
 }
 op_telemetry_set(){
@@ -66,7 +71,7 @@ op_telemetry_set(){
   if [ -z "$_token" ] && [ -r "$LFW_TELEM_CONF" ]; then _token=$(jq -r '.token//""' "$LFW_TELEM_CONF"); fi
   # Credentials may not contain CR/LF, quotes or shell metacharacters; the
   # credential stays in a root-only curl config, never in process arguments.
-  [ -z "$_token" ] || printf '%s' "$_token" | grep -Eq '^[A-Za-z0-9._~+/=:-]{1,1024}$' ||
+  [ -z "$_token" ] || { [ "${#_token}" -le 1024 ] && printf '%s' "$_token" | grep -Eq '^[A-Za-z0-9._~+/=:-]+$'; } ||
     die 'Token contains unsupported characters'
   _tmp=$(mktemp)
   jq -n --argjson prometheus "$_prom" --argjson otlpEnabled "$_enabled"     --arg endpoint "$_endpoint" --argjson intervalMinutes "$_minutes" --arg token "$_token"     '{prometheus:$prometheus,otlpEnabled:$otlpEnabled,endpoint:$endpoint,intervalMinutes:$intervalMinutes,token:$token}' >"$_tmp"

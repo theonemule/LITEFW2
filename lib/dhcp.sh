@@ -4,7 +4,7 @@
 #   /etc/dnsmasq.d/10-dns.conf          local domain, upstream servers, host records
 #   /etc/dnsmasq.d/20-listen.conf       interfaces dnsmasq serves (= LAN segments)
 #   /etc/dnsmasq.d/30-dhcp-IFACE.conf   DHCP server for one segment
-#   /etc/dnsmasq.hosts.d/MAC            one static reservation (dhcp-hostsdir)
+#   /etc/dnsmasq.hosts.d/MAC            one file per MAC, multiple scoped rows (dhcp-hostsdir)
 # Leases are read from dnsmasq's lease database.
 
 dhcpd_file() { printf '%s/30-dhcp-%s.conf' "$LFW_DNSMASQ_DIR" "$1"; }
@@ -200,57 +200,108 @@ reservations_json() {
   local _f
   for _f in "$LFW_HOSTS_DIR"/*; do
     [ -f "$_f" ] || continue
-    awk -F, 'NF>=2 && $1 !~ /^#/ { printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"hostname\":\"%s\"}\n", tolower($1), $2, $3 }' "$_f"
+    awk -F, 'NF>=2 && $1 !~ /^#/ { if($2 !~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/) { $3=$2; $2="" } printf "{\"mac\":\"%s\",\"ip\":\"%s\",\"hostname\":\"%s\"}\n", tolower($1), $2, $3 }' "$_f"
   done | jq -s .
 }
 
 res_file() { printf '%s/%s' "$LFW_HOSTS_DIR" "$(printf '%s' "$1" | tr ':' '-')"; }
 
 # reservation.add {mac, ip, hostname}: also used to promote a lease.
+# One native file per MAC, one row per routed scope. Editing an imported
+# row requires the old IP (previousIp); an omitted previousIp selects an
+# existing row only in the same routed subnet. Empty IP means hostname-only.
+res_row_ip() { awk -F, 'NF>=2 && $2 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/ {print $2;next} NF>=2 {print ""}'; }
 op_reservation_add() {
+  local _mac _ip _h _prev _explicit _seg _i _c _p _prior _other _now _lessee _f _t _bak
   _mac=$(lower "$(jget mac)"); _ip=$(jget ip); _h=$(jget hostname)
+  _prev=$(jget previousIp); _explicit=$(jq -r 'has("previousIp")' "$BODY")
   is_mac "$_mac" || die "invalid MAC address"
-  is_ipv4 "$_ip" || die "invalid IP address"
-  [ -z "$_h" ] || is_hostname "$_h" || die "invalid hostname (letters, digits, -)"
-  # Reservations are configuration data, not permission to start DHCP.
-  # A newly created reservation must fit a configured internal LAN subnet;
-  # an existing imported reservation may be edited while its NIC is unassigned
-  # as long as its IP does not change.  No DHCP scope is ever created here.
-  _prior=$(reservations_json | jq -r --arg m "$_mac" '.[] | select(.mac==$m) | .ip' | head -n 1)
+  [ -z "$_ip" ] || is_ipv4 "$_ip" || die "invalid IP address"
+  [ -z "$_h" ] || is_hostname "$_h" || die "invalid hostname"
+  [ -n "$_ip$_h" ] || die "IP or hostname required"
+  [ -z "$_prev" ] || is_ipv4 "$_prev" || die "invalid previous IP"
+  _f=$(res_file "$_mac")
   _seg=""
-  for _i in $(lan_ifaces); do
-    iface_cidr_for "$_i" "$_ip" >/dev/null && _seg=$_i
-  done
-  if [ -z "$_seg" ]; then
-    [ -n "$_prior" ] && [ "$_prior" = "$_ip" ] ||
-      die "$_ip is outside all configured LAN subnets; assign the interface first"
-  fi
-  if [ -n "$_seg" ]; then
-    for _c in $(iface_ips "$_seg"); do
-      [ "${_c%/*}" != "$_ip" ] || die "$_ip is the firewall's own address"
+  if [ -n "$_ip" ]; then
+    for _i in $(lan_ifaces); do
+      iface_cidr_for "$_i" "$_ip" >/dev/null && _seg=$_i
     done
+    if [ -z "$_seg" ]; then
+      [ -f "$_f" ] && res_row_ip <"$_f" | grep -Fxq "$_ip" ||
+        die "$_ip is outside all configured LAN subnets"
+    else
+      for _c in $(iface_ips "$_seg"); do
+        [ "${_c%/*}" != "$_ip" ] || die "$_ip is the firewall's own address"
+      done
+    fi
+    _other=$(reservations_json | jq -r --arg ip "$_ip" --arg m "$_mac" '.[] | select(.ip==$ip and .mac!=$m) | .mac' | head -n 1)
+    [ -z "$_other" ] || die "$_ip is already reserved"
+    _now=$(date +%s)
+    _lessee=$(leases_json | jq -r --arg ip "$_ip" --arg m "$_mac" --argjson now "$_now" '.[] | select(.ip==$ip and .mac!=$m and (.expires==0 or .expires>$now)) | .mac' | head -n 1)
+    [ -z "$_lessee" ] || die "$_ip is currently leased to another MAC"
   fi
-  _other=$(reservations_json | jq -r --arg ip "$_ip" --arg m "$_mac" '.[] | select(.ip==$ip and .mac!=$m) | .mac' | head -n 1)
-  [ -z "$_other" ] || die "$_ip is already reserved for $_other"
-  _now=$(date +%s)
-  _lessee=$(leases_json | jq -r --arg ip "$_ip" --arg m "$_mac" --argjson now "$_now" '.[] | select(.ip==$ip and .mac!=$m and (.expires==0 or .expires>$now)) | .mac' | head -n 1)
-  [ -z "$_lessee" ] || die "$_ip is currently leased to $_lessee"
+  if [ -f "$_f" ]; then
+    if [ "$_explicit" = true ]; then
+      res_row_ip <"$_f" | grep -Fxq "$_prev" || die "previous reservation not found"
+    else
+      _prev="$_ip"
+      for _p in $(res_row_ip <"$_f"); do
+        if [ -n "$_seg" ] && iface_cidr_for "$_seg" "$_p" >/dev/null; then _prev=$_p; break; fi
+      done
+    fi
+    # Reject a second assignment in the target subnet on a different row.
+    for _p in $(res_row_ip <"$_f"); do
+      [ "$_p" = "$_prev" ] && continue
+      if [ -n "$_seg" ] && iface_cidr_for "$_seg" "$_p" >/dev/null; then die "MAC already has a reservation in this LAN"; fi
+      [ "$_p" != "$_ip" ] || die "duplicate reservation"
+    done
+  elif [ "$_explicit" = true ]; then
+    die "previous reservation not found"
+  fi
+  # Preserve duplicate names on imported rows, but reject new cross-MAC
+  # conflicts; BIND remains authoritative rather than relying on DHCP names.
   if [ -n "$_h" ]; then
-    _hd=$(reservations_json | jq -r --arg h "$_h" --arg m "$_mac" '.[] | select((.hostname|ascii_downcase)==($h|ascii_downcase) and .mac!=$m) | .mac' | head -n 1)
-    [ -z "$_hd" ] || die "hostname $_h is already used by $_hd"
+    _prior=$(reservations_json | jq -r --arg m "$_mac" --arg p "$_prev" '.[]|select(.mac==$m and .ip==$p)|.hostname' | head -n 1)
+    if [ "$(lower "$_prior")" != "$(lower "$_h")" ]; then
+      _other=$(reservations_json | jq -r --arg m "$_mac" --arg h "$_h" '.[]|select(.mac!=$m and (.hostname|ascii_downcase)==($h|ascii_downcase))|.mac' | head -n 1)
+      [ -z "$_other" ] || die "hostname already used by another MAC"
+    fi
   fi
   mkdir -p "$LFW_HOSTS_DIR"
-  _t=$(mktemp)
-  if [ -n "$_h" ]; then echo "$_mac,$_ip,$_h" >"$_t"; else echo "$_mac,$_ip" >"$_t"; fi
-  install -m 0644 "$_t" "$(res_file "$_mac")"; rm -f "$_t"
-  dnsmasq_reload
-  log_op "reservation.add $_mac $_ip $_h"
+  _t=$(mktemp); _bak=$(mktemp)
+  if [ -f "$_f" ]; then
+    cp "$_f" "$_bak"
+    awk -F, -v p="$_prev" '{ip=($2 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/?$2:""); if(ip!=p)print}' "$_f" >"$_t"
+  fi
+  if [ -z "$_ip" ]; then printf '%s,%s
+' "$_mac" "$_h" >>"$_t"
+  elif [ -z "$_h" ]; then printf '%s,%s
+' "$_mac" "$_ip" >>"$_t"
+  else printf '%s,%s,%s
+' "$_mac" "$_ip" "$_h" >>"$_t"; fi
+  install -m 0644 "$_t" "$_f" || die "cannot write reservation"
+  if ! dnsmasq_check; then
+    if [ -s "$_bak" ]; then install -m 0644 "$_bak" "$_f"; else rm -f "$_f"; fi
+    rm -f "$_bak" "$_t"; die "dnsmasq rejected reservation"
+  fi
+  rm -f "$_t" "$_bak"; dnsmasq_reload
+  log_op "reservation.add $_mac $_ip"
 }
-
 op_reservation_delete() {
+  local _mac _ip _f _t
   _mac=$(lower "$(jget mac)"); is_mac "$_mac" || die "invalid MAC address"
-  [ -f "$(res_file "$_mac")" ] || die "no reservation for $_mac"
-  rm -f "$(res_file "$_mac")"
+  _f=$(res_file "$_mac"); [ -f "$_f" ] || die "no reservation for $_mac"
+  if [ "$(jq -r 'has("ip")' "$BODY")" != true ]; then
+    [ "$(wc -l <"$_f")" -eq 1 ] || die "IP required for MAC with multiple reservations"
+    rm -f "$_f"
+  else
+    _ip=$(jget ip); [ -z "$_ip" ] || is_ipv4 "$_ip" || die "invalid IP"
+    res_row_ip <"$_f" | grep -Fxq "$_ip" || die "reservation not found"
+    _t=$(mktemp)
+    awk -F, -v p="$_ip" '{ip=($2 ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$/?$2:"");if(ip!=p)print}' "$_f" >"$_t"
+    if [ -s "$_t" ]; then install -m 0644 "$_t" "$_f" || die "cannot write reservation"; else rm -f "$_f"; fi
+    rm -f "$_t"
+  fi
   dnsmasq_reload
   log_op "reservation.delete $_mac"
 }

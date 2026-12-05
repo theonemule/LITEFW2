@@ -21,5 +21,5 @@ profile_litefwm() {
 		lighttpd lighttpd-mod_auth apache2-utils sudo busybox-openrc \
 		bind bind-tools bind-openrc \
 		openvpn openvpn-openrc easy-rsa \
-		inadyn inadyn-openrc"
+		inadyn inadyn-openrc chrony chrony-openrc"
 }
