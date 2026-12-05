@@ -486,7 +486,7 @@ function reserve(mac, ip, hostname, isEdit) {
 views.dhcp = () => {
   const now = Date.now() / 1000;
   const segments = l3();
-  const leaseFor = r => S.dhcp.leases.find(l => l.mac === r.mac && (l.ip === r.ip || (r.ip && segOf(l.ip) && segOf(l.ip).name === (segOf(r.ip) || {}).name)));
+  const leaseFor = r => r.ip && (S.dhcp.leases.find(l => l.mac === r.mac && l.ip === r.ip) || S.dhcp.leases.find(l => l.mac === r.mac && l.reservedIp === r.ip));
   return [
     card('DHCP by interface', null, [
       h('div', { class: 'card-body py-2 small text-secondary' },

@@ -40,8 +40,33 @@ printf '{"countries":["United States"],"enabled":true}' >"$tmp/bad.json"
 printf '{"interface":"eth1","gatewayName":"hi\nGatewayInterface eth0"}' >"$tmp/bad.json"
 ! modules/captive/module.sh validate "$tmp/bad.json" >/dev/null 2>&1
 # Telemetry's source data must be machine-parseable without any external service.
-LFW_LIB="$PWD/lib" sh -c '. "$LFW_LIB/common.sh"; . "$LFW_LIB/telemetry.sh"; telemetry_otlp' |
-  jq -e '.resourceMetrics[0].scopeMetrics[0].metrics | length==2' >/dev/null
+LFW_LIB="$PWD/lib" sh -c '
+ . "$LFW_LIB/common.sh"; . "$LFW_LIB/telemetry.sh"
+ ip(){ printf "%s\n" '\''[{"ifname":"eth1","stats64":{"rx":{"bytes":123},"tx":{"bytes":456}}},{"ifname":"eth2","stats":{"rx":{"bytes":12},"tx":{"bytes":34}}}]'\''; }
+ telemetry_otlp
+' >"$tmp/otlp.json"
+jq -e '
+ .resourceMetrics[0].scopeMetrics[0].metrics |
+ (map(.name)|sort)==(["litefw.uptime","litefw.load1","litefw.interface.receive_bytes","litefw.interface.transmit_bytes"]|sort) and
+ (.[2].sum | .isMonotonic and .aggregationTemporality==2 and [.dataPoints[].asInt]==["123","12"] and [.dataPoints[].attributes[0].value.stringValue]==["eth1","eth2"]) and
+ (.[3].sum | .isMonotonic and .aggregationTemporality==2 and [.dataPoints[].asInt]==["456","34"])
+' "$tmp/otlp.json" >/dev/null
+LFW_LIB="$PWD/lib" sh -c '
+ . "$LFW_LIB/common.sh"; . "$LFW_LIB/telemetry.sh"; ip(){ return 1; }; telemetry_otlp
+' >"$tmp/empty-otlp.json"
+test -s "$tmp/empty-otlp.json"
+jq -e '.resourceMetrics[0].scopeMetrics[0].metrics | length==4 and .[2].sum.dataPoints==[] and .[3].sum.dataPoints==[]' "$tmp/empty-otlp.json" >/dev/null
+for bad in '"valid\nmalicious"' '"valid\n"' '"valid\r"' '"valid\u0000"' '"valid\""' '123'; do
+  jq -n --argjson bad "$bad" '{token:$bad}' >"$tmp/token.json"
+  if LFW_LIB="$PWD/lib" sh -c '. "$LFW_LIB/telemetry.sh"; telemetry_token_valid "$1"' sh "$tmp/token.json"; then
+    echo "FAIL invalid token accepted"; exit 1
+  fi
+done
+jq -n '{token:("a"*1025)}' >"$tmp/token.json"
+if LFW_LIB="$PWD/lib" sh -c '. "$LFW_LIB/telemetry.sh"; telemetry_token_valid "$1"' sh "$tmp/token.json"; then exit 1; fi
+printf '%s\n' '{"token":"ok.A_~+/=:-"}' >"$tmp/token.json"
+LFW_LIB="$PWD/lib" sh -c '. "$LFW_LIB/telemetry.sh"; telemetry_token_valid "$1"' sh "$tmp/token.json"
+echo 'PASS: deterministic interface OTLP counters, empty-link fallback and full-string token checks'
 printf '{"prometheus":true,"otlpEnabled":false}' >"$tmp/telemetry.json"
 LFW_TELEM_CONF="$tmp/telemetry.json" LFW_LIB="$PWD/lib" sh -c '
  . "$LFW_LIB/common.sh"; . "$LFW_LIB/telemetry.sh"; telemetry_metrics' >"$tmp/metrics.txt"
