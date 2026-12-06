@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LiteFW Management API",
-    "version": "2.2.26",
+    "version": "2.2.27",
     "description": "LAN-only JSON API. HTTP Basic credentials or an X-API-Key token authenticate. For API keys use HTTPS or a trusted encrypted tunnel: plain HTTP exposes secrets. Keys are read or admin; key management and password/management changes always require Basic. All changes use POST with X-LiteFWM: 1."
   },
   "servers": [
