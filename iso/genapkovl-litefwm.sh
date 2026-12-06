@@ -94,6 +94,8 @@ description="Initialize LiteFW appliance runtime"
 
 depend() {
   need localmount
+  # Generate LAN-only sockets after persistent interface roles and addresses.
+  after networking
   before lighttpd
 }
 
@@ -261,6 +263,8 @@ rc_add litefwm-init boot
 rc_add dnsmasq default
 rc_add lighttpd default
 rc_add sshd default
+# Respond to hypervisor ACPI power-button events for graceful VM shutdown.
+rc_add acpid default
 rc_add mount-ro shutdown
 rc_add killprocs shutdown
 rc_add savecache shutdown
